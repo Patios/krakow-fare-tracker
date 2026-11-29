@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { MapPinned, Plus, RefreshCw, Search, Ticket } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, MapPinned, Plus, RefreshCw, Search, Ticket } from "lucide-react";
 import { AccountDialog } from "@/components/account-dialog";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { AirlineMark } from "@/components/airline-mark";
@@ -69,6 +69,7 @@ import {
   saveStore,
   subscribe,
 } from "@/lib/storage";
+import { setRoutesCollapsed, useCollapsedRoutes } from "@/lib/route-collapse";
 import { foundRouteLog, type FoundRoute } from "@/lib/route-finder";
 import type { Airline, PriceDraft, PriceLog, SearchTrip, StoreData, WatchedRoute } from "@/lib/types";
 import {
@@ -151,6 +152,8 @@ export function FareBoard({ initialDestinationIata }: { initialDestinationIata?:
     matchesRouteFilter(route, ready?.logs ?? [], { query, airlines, dropsOnly }),
   );
   const filterActive = query.trim() !== "" || airlines.length < 2 || dropsOnly;
+  const collapsedRoutes = useCollapsedRoutes();
+  const allCollapsed = filtered.length > 0 && filtered.every((route) => collapsedRoutes.has(route.id));
   const priced = filtered
     .map((route) => lowestLoggedPrice(orderedLogs(ready?.logs ?? [], route.id)))
     .filter((price): price is number => price != null);
@@ -549,41 +552,54 @@ export function FareBoard({ initialDestinationIata }: { initialDestinationIata?:
                     {drops > 0 ? ` · ${drops} ${drops === 1 ? "obniżka" : "obniżki"}` : ""}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    Ułóż trasy uchwytem po lewej. Nowa trasa wskakuje na początek, a minione zostają na dole.
+                    Ułóż trasy uchwytem po lewej, a strzałką po prawej zwiń szczegóły. Nowa trasa wskakuje na początek, a minione zostają na dole.
                     {autoCount > 0
                       ? ` Automatycznie odświeżane: ${autoCount} ${routeWord(autoCount)}, gdy strona jest otwarta.`
                       : ""}
                   </p>
                 </div>
-                {ryanairRouteIds.length > 0 ? (
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    <label className="flex items-center gap-2 text-sm text-muted-foreground">
-                      Automatycznie
-                      <select
-                        value={autoSettings.intervalHours}
-                        onChange={(event) => setAutoInterval(Number(event.target.value))}
-                        aria-label="Zaznaczone trasy odświeżaj"
-                        className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
-                      >
-                        {AUTO_INTERVAL_HOURS.map((hours) => (
-                          <option key={hours} value={hours}>
-                            co {hours} h
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {filtered.length > 0 ? (
                     <Button
                       type="button"
                       variant="outline"
-                      className="h-9 flex-1 sm:flex-none"
-                      disabled={refreshingAll}
-                      onClick={() => void refreshPrices(ryanairRouteIds)}
+                      className="h-9"
+                      onClick={() => setRoutesCollapsed(filtered.map((route) => route.id), !allCollapsed)}
                     >
-                      <RefreshCw className={refreshingAll ? "animate-spin" : undefined} />
-                      {refreshingAll ? "Pobieram ceny…" : "Odśwież ceny"}
+                      {allCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}
+                      {allCollapsed ? "Rozwiń wszystkie" : "Zwiń wszystkie"}
                     </Button>
-                  </div>
-                ) : null}
+                  ) : null}
+                  {ryanairRouteIds.length > 0 ? (
+                    <>
+                      <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                        Automatycznie
+                        <select
+                          value={autoSettings.intervalHours}
+                          onChange={(event) => setAutoInterval(Number(event.target.value))}
+                          aria-label="Zaznaczone trasy odświeżaj"
+                          className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+                        >
+                          {AUTO_INTERVAL_HOURS.map((hours) => (
+                            <option key={hours} value={hours}>
+                              co {hours} h
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="h-9 flex-1 sm:flex-none"
+                        disabled={refreshingAll}
+                        onClick={() => void refreshPrices(ryanairRouteIds)}
+                      >
+                        <RefreshCw className={refreshingAll ? "animate-spin" : undefined} />
+                        {refreshingAll ? "Pobieram ceny…" : "Odśwież ceny"}
+                      </Button>
+                    </>
+                  ) : null}
+                </div>
               </div>
             )}
             {refreshSummary ? (
@@ -659,6 +675,8 @@ export function FareBoard({ initialDestinationIata }: { initialDestinationIata?:
                     setCalendarKey((value) => value + 1);
                     setCalendarRouteId(route.id);
                   }}
+                  collapsed={collapsedRoutes.has(route.id)}
+                  onToggleCollapsed={() => setRoutesCollapsed([route.id], !collapsedRoutes.has(route.id))}
                   onDeleteRoute={() => setDeleteRouteId(route.id)}
                   onDeleteLog={(logId) =>
                     commit({
@@ -884,7 +902,9 @@ export function FareBoard({ initialDestinationIata }: { initialDestinationIata?:
                   routes: ready.routes.filter((route) => route.id !== deleteRoute.id),
                   logs: ready.logs.filter((entry) => entry.routeId !== deleteRoute.id),
                 });
-                if (removed) setDeleteRouteId(null);
+                if (!removed) return;
+                setRoutesCollapsed([deleteRoute.id], false);
+                setDeleteRouteId(null);
               }}
             >
               Usuń trasę

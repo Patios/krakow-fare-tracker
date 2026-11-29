@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type DragEvent, type ReactNode } from "react";
-import { CalendarDays, GripVertical, History, Pencil, PlaneLanding, PlaneTakeoff, RefreshCw, Trash2 } from "lucide-react";
+import { CalendarDays, ChevronDown, GripVertical, History, Pencil, PlaneLanding, PlaneTakeoff, RefreshCw, Trash2 } from "lucide-react";
 import { formatAutoFlights, noFareText, type DayFlights, type NoFare, type RyanairFare } from "@/lib/fare-refresh";
 import { AirlineChip, AirlineMark } from "@/components/airline-mark";
 import { FlightDayCheck } from "@/components/flight-day-check";
@@ -28,6 +28,8 @@ export function RouteCard({
   onCheck,
   onDeleteRoute,
   onDeleteLog,
+  collapsed = false,
+  onToggleCollapsed,
   dragging = false,
   dragOver = false,
   onDragRouteStart,
@@ -69,6 +71,8 @@ export function RouteCard({
   onCheck: (check: { airline: Airline; href: string; blocked: boolean }) => void;
   onDeleteRoute: () => void;
   onDeleteLog: (logId: string) => void;
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
   dragging?: boolean;
   dragOver?: boolean;
   onDragRouteStart?: (event: DragEvent<HTMLElement>) => void;
@@ -145,6 +149,7 @@ export function RouteCard({
   }
   if (past) notices.push({ key: "past", tone: "info", text: "Początek terminu już minął. Ceny są szukane od dziś." });
   if (rangeNote && !ended) notices.push({ key: "range", tone: "info", text: rangeNote });
+  const detailsId = `route-details-${route.id}`;
 
   return (
     <Card
@@ -159,7 +164,7 @@ export function RouteCard({
       )}
     >
       <div aria-hidden className={cn("h-1.5 w-full", ended ? "bg-border" : airlineStripe(destination?.airlines))} />
-      <CardHeader className={cn("pt-4 pb-3", ended && "opacity-60")}>
+      <CardHeader className={cn("pt-4", collapsed ? "pb-4" : "pb-3", ended && "opacity-60")}>
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
           <div className="flex min-w-0 gap-2">
             {onDragRouteStart ? (
@@ -194,19 +199,54 @@ export function RouteCard({
               </span>
               {destination?.airlines.map((airline) => <AirlineChip key={airline} airline={airline} />)}
             </div>
+            {collapsed ? (
+              <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                <span className="inline-flex items-center gap-1.5 [&_svg]:size-3.5 [&_svg]:text-muted-foreground">
+                  <PlaneTakeoff /> {formatTripDates(route.outboundFrom, route.outboundTo)}
+                </span>
+                <span className="inline-flex items-center gap-1.5 [&_svg]:size-3.5 [&_svg]:text-muted-foreground">
+                  <PlaneLanding /> {route.returnDate ? formatDate(route.returnDate) : "w jedną stronę"}
+                </span>
+              </p>
+            ) : null}
             </div>
           </div>
-          {airlineOffers ? null : !publishedRyanair && !latest && wizzEstimate ? (
-            <div className="text-right">
-              <WizzEstimate estimate={wizzEstimate} named />
-            </div>
-          ) : (
-            <PriceSummary lowest={lowest} latest={latest} published={publishedRyanair} drop={visibleDrop?.delta ?? null} />
-          )}
+          <div className="flex items-start gap-2">
+            {airlineOffers ? (
+              collapsed ? (
+                <CollapsedOffers offers={airlineOffers} wizzEstimate={wizzEstimate} />
+              ) : null
+            ) : !publishedRyanair && !latest && wizzEstimate ? (
+              collapsed ? (
+                <CollapsedOffers offers={[{ airline: "wizzair", log: null }]} wizzEstimate={wizzEstimate} />
+              ) : (
+                <div className="text-right">
+                  <WizzEstimate estimate={wizzEstimate} named />
+                </div>
+              )
+            ) : (
+              <PriceSummary lowest={lowest} latest={latest} published={publishedRyanair} drop={visibleDrop?.delta ?? null} />
+            )}
+            {onToggleCollapsed ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-expanded={!collapsed}
+                aria-controls={detailsId}
+                aria-label={collapsed ? "Rozwiń szczegóły trasy" : "Zwiń szczegóły trasy"}
+                title={collapsed ? "Rozwiń szczegóły" : "Zwiń szczegóły"}
+                onClick={onToggleCollapsed}
+                className="-mt-1 -mr-2 shrink-0 text-muted-foreground"
+              >
+                <ChevronDown className={cn("transition-transform", !collapsed && "rotate-180")} />
+              </Button>
+            ) : null}
+          </div>
         </div>
       </CardHeader>
 
-      <CardContent className="grid gap-4 pb-4">
+      <CardContent id={detailsId} hidden={collapsed} className="grid gap-4 pb-4">
         {airlineOffers ? (
           <ul className={cn("grid gap-3 sm:grid-cols-2", ended && "opacity-60")}>
             {airlineOffers.map((offer) => {
@@ -302,7 +342,7 @@ export function RouteCard({
         ) : null}
       </CardContent>
 
-      <CardFooter className="flex-col items-stretch gap-3 border-t py-3">
+      <CardFooter hidden={collapsed} className="flex-col items-stretch gap-3 border-t py-3">
         {ended ? null : (
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             {links.map((link) => (
@@ -377,7 +417,7 @@ export function RouteCard({
         </div>
       </CardFooter>
 
-      {historyOpen ? (
+      {historyOpen && !collapsed ? (
         <div className="border-t px-4 py-4">
           {routeLogs.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nie ma jeszcze wpisów.</p>
@@ -425,6 +465,31 @@ export function RouteCard({
         </div>
       ) : null}
     </Card>
+  );
+}
+
+function CollapsedOffers({
+  offers,
+  wizzEstimate,
+}: {
+  offers: { airline: Airline; log: PriceLog | null }[];
+  wizzEstimate: { amount: number; legs: WizzEstimateLeg[] } | null;
+}) {
+  return (
+    <ul className="grid justify-items-start gap-1 text-sm sm:justify-items-end">
+      {offers.map((offer) => (
+        <li key={offer.airline} className="flex items-center gap-1.5">
+          <AirlineMark airline={offer.airline} className="size-4" />
+          <span className="font-heading text-lg font-bold tracking-wide tabular-nums">
+            {offer.log
+              ? formatPln(offer.log.amount)
+              : offer.airline === "wizzair" && wizzEstimate
+                ? `ok. ${formatPln(wizzEstimate.amount)}`
+                : "—"}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
