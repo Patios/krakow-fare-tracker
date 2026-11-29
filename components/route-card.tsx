@@ -164,8 +164,19 @@ export function RouteCard({
       )}
     >
       <div aria-hidden className={cn("h-1.5 w-full", ended ? "bg-border" : airlineStripe(destination?.airlines))} />
-      <CardHeader className={cn("pt-4", collapsed ? "pb-4" : "pb-3", ended && "opacity-60")}>
-        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+      <CardHeader className={cn("relative pt-4", collapsed ? "pb-4" : "pb-3", ended && "opacity-60")}>
+        <div
+          className={cn("flex flex-wrap items-start justify-between gap-x-6 gap-y-3", onToggleCollapsed && "cursor-pointer pr-9")}
+          onClick={
+            onToggleCollapsed
+              ? (event) => {
+                  if ((event.target as HTMLElement).closest("button, a, input, label, [role=button]")) return;
+                  if (window.getSelection()?.toString()) return;
+                  onToggleCollapsed();
+                }
+              : undefined
+          }
+        >
           <div className="flex min-w-0 gap-2">
             {onDragRouteStart ? (
               <div
@@ -211,7 +222,7 @@ export function RouteCard({
             ) : null}
             </div>
           </div>
-          <div className="flex items-start gap-2">
+          <div>
             {airlineOffers ? (
               collapsed ? (
                 <CollapsedOffers offers={airlineOffers} wizzEstimate={wizzEstimate} />
@@ -227,23 +238,23 @@ export function RouteCard({
             ) : (
               <PriceSummary lowest={lowest} latest={latest} published={publishedRyanair} drop={visibleDrop?.delta ?? null} />
             )}
-            {onToggleCollapsed ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-expanded={!collapsed}
-                aria-controls={detailsId}
-                aria-label={collapsed ? "Rozwiń szczegóły trasy" : "Zwiń szczegóły trasy"}
-                title={collapsed ? "Rozwiń szczegóły" : "Zwiń szczegóły"}
-                onClick={onToggleCollapsed}
-                className="-mt-1 -mr-2 shrink-0 text-muted-foreground"
-              >
-                <ChevronDown className={cn("transition-transform", !collapsed && "rotate-180")} />
-              </Button>
-            ) : null}
           </div>
         </div>
+        {onToggleCollapsed ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-lg"
+            aria-expanded={!collapsed}
+            aria-controls={detailsId}
+            aria-label={collapsed ? "Rozwiń szczegóły trasy" : "Zwiń szczegóły trasy"}
+            title={collapsed ? "Rozwiń szczegóły" : "Zwiń szczegóły"}
+            onClick={onToggleCollapsed}
+            className="absolute top-2 right-1.5 size-10 text-muted-foreground"
+          >
+            <ChevronDown className={cn("size-5 transition-transform", !collapsed && "rotate-180")} />
+          </Button>
+        ) : null}
       </CardHeader>
 
       <CardContent id={detailsId} hidden={collapsed} className="grid gap-4 pb-4">
