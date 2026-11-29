@@ -1,6 +1,7 @@
 import { lookupDestination } from "./network-refresh";
 import { formatDate, formatPln, isIsoDate, roundMoney } from "./format";
 import { readJson, ryanairFaresUrl, type FlightFetch, type FlightReadFailure } from "./flight-day";
+import { parseRyanairMonth, ryanairTimetableUrl } from "./flight-schedule";
 import { orderedLogs } from "./routes";
 import type { PriceLog, WatchedRoute } from "./types";
 
@@ -233,12 +234,88 @@ async function cheapestLeg(
 }
 
 const DAY_REQUEST_LIMIT = 12;
+const TIMETABLE_TTL_MS = 2 * 60 * 1000;
+
+/** One timetable answer per direction and month, shared by every route refreshed together. */
+const timetableCache = new WeakMap<FlightFetch, Map<string, { at: number; pending: Promise<unknown | null> }>>();
 
 /**
- * Ryanair answers with one fare per query, so the day is split around each flight found
- * (before it and after it) until no window returns another flight.
+ * The monthly timetable lists every flight that day in one request, and each flight is then priced
+ * on its own. When the timetable does not answer, the day is split around each fare Ryanair returns.
  */
 export async function listDayFlights(
+  origin: string,
+  destination: string,
+  date: string,
+  fetchImpl: FlightFetch,
+  signal?: AbortSignal,
+): Promise<{ status: "ok"; flights: RyanairFare[] } | { status: "none" } | { status: "failed"; reason: FlightReadFailure }> {
+  const schedule = await readDaySchedule(origin, destination, date, fetchImpl, signal);
+  if (schedule === "fallback") return listDayByWindows(origin, destination, date, fetchImpl, signal);
+  if (schedule.flights.length === 0) return { status: "none" };
+
+  const results = await Promise.all(
+    schedule.flights.map((flight) => {
+      const hours = { from: flight.depart, to: flight.depart };
+      return readCheapest(ryanairFaresUrl(origin, destination, date, date, hours), date, date, fetchImpl, signal);
+    }),
+  );
+  if (results.every((result) => result.status === "failed")) return { status: "failed", reason: results[0].reason };
+
+  const flights: RyanairFare[] = [];
+  for (const [index, result] of results.entries()) {
+    if (result.status !== "ok") continue;
+    const scheduled = schedule.flights[index];
+    if (result.fare.departs && result.fare.departs !== scheduled.depart) continue;
+    const fare: RyanairFare = {
+      ...result.fare,
+      number: result.fare.number || scheduled.number || "",
+      arrives: result.fare.arrives ?? scheduled.arrive,
+    };
+    if (flights.some((item) => item.departs === fare.departs && item.number === fare.number)) continue;
+    flights.push(fare);
+  }
+  if (flights.length === 0) return { status: "none" };
+  flights.sort((a, b) => a.amount - b.amount || (a.departs ?? "").localeCompare(b.departs ?? ""));
+  return { status: "ok", flights };
+}
+
+async function readDaySchedule(origin: string, destination: string, date: string, fetchImpl: FlightFetch, signal?: AbortSignal) {
+  const payload = await readTimetable(origin, destination, date, fetchImpl, signal);
+  if (payload == null) return "fallback" as const;
+  const schedule = parseRyanairMonth(payload, date);
+  if (schedule.status !== "ok") return "fallback" as const;
+  return {
+    flights: schedule.flights.flatMap((flight) => {
+      const depart = /^\d{2}:\d{2}/.exec(flight.depart)?.[0];
+      if (!depart) return [];
+      return [{ depart, arrive: flight.arrive, number: flight.number }];
+    }),
+  };
+}
+
+function readTimetable(origin: string, destination: string, date: string, fetchImpl: FlightFetch, signal?: AbortSignal) {
+  let cache = timetableCache.get(fetchImpl);
+  if (!cache) {
+    cache = new Map();
+    timetableCache.set(fetchImpl, cache);
+  }
+  const store = cache;
+  const url = ryanairTimetableUrl(origin, destination, date);
+  const hit = store.get(url);
+  if (hit && Date.now() - hit.at < TIMETABLE_TTL_MS) return hit.pending;
+  const pending = readJson(url, fetchImpl, signal)
+    .then((read) => (read.ok ? read.payload : null))
+    .catch(() => null);
+  store.set(url, { at: Date.now(), pending });
+  void pending.then((payload) => {
+    if (payload == null) store.delete(url);
+  });
+  return pending;
+}
+
+/** Ryanair answers with one fare per query, so the day is split around each flight found. */
+async function listDayByWindows(
   origin: string,
   destination: string,
   date: string,

@@ -6,6 +6,8 @@ import {
   datesToCheck,
   parseRyanairDay,
   parseWizzDates,
+  readJson,
+  retriesHttpStatus,
   ryanairDayUrl,
   wizzDatesUrl,
 } from "./flight-day";
@@ -116,4 +118,26 @@ test("check reports a sold ryanair day, a wizz gap, and a blocked wizz read", as
   const wizzBack = reports.find((report) => report.airline === "wizzair" && report.direction === "return");
   assert.equal(wizzBack?.failure, "blocked");
   assert.equal(wizzBack?.days[0]?.status, "unavailable");
+});
+
+test("a rate limit or server error is tried once more, any other answer is not", async () => {
+  assert.equal(retriesHttpStatus(429), true);
+  assert.equal(retriesHttpStatus(503), true);
+  assert.equal(retriesHttpStatus(404), false);
+
+  let calls = 0;
+  const recovered = await readJson("https://www.ryanair.com/retry", async () => {
+    calls += 1;
+    return calls === 1 ? new Response("", { status: 503 }) : new Response(JSON.stringify({ fares: [] }), { status: 200 });
+  });
+  assert.equal(recovered.ok, true);
+  assert.equal(calls, 2);
+
+  let rejected = 0;
+  const missing = await readJson("https://www.ryanair.com/missing", async () => {
+    rejected += 1;
+    return new Response("", { status: 404 });
+  });
+  assert.deepEqual(missing, { ok: false, reason: "http" });
+  assert.equal(rejected, 1);
 });

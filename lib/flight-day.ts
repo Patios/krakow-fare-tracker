@@ -249,20 +249,54 @@ function unavailableDays(dates: string[]): FlightDay[] {
   return dates.map((date) => ({ date, status: "unavailable", flights: [] }));
 }
 
+const RETRY_PAUSE_MS = 1500;
+
+/** Rate limits and server errors get one more try. A blocked or rejected request does not. */
+export function retriesHttpStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
 export async function readJson(url: string, fetchImpl: FlightFetch, signal?: AbortSignal): Promise<ReadResult> {
-  try {
-    const response = await fetchImpl(url, { signal });
-    if (!response.ok) return { ok: false, reason: "http" };
+  for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      return { ok: true, payload: await response.json() };
+      const response = await fetchImpl(url, { signal });
+      if (response.ok) {
+        try {
+          return { ok: true, payload: await response.json() };
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          return { ok: false, reason: "unreadable" };
+        }
+      }
+      if (attempt === 0 && retriesHttpStatus(response.status)) {
+        await pause(RETRY_PAUSE_MS, signal);
+        continue;
+      }
+      return { ok: false, reason: "http" };
     } catch (error) {
       if (signal?.aborted) throw error;
-      return { ok: false, reason: "unreadable" };
+      return { ok: false, reason: "blocked" };
     }
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    return { ok: false, reason: "blocked" };
   }
+  return { ok: false, reason: "http" };
+}
+
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function airportCode(value: string): string | null {

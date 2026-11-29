@@ -10,7 +10,8 @@ import { parseWizzData, parseWizzTimetable, type WizzData, type WizzDestination 
 
 const ORIGIN = "KRK";
 const FALLBACK_VERSION = "29.22.0";
-const DAYS_AHEAD = 240;
+/** Same horizon as the connection map. Nearer trips lose nothing and the run asks for fewer chunks. */
+const DAYS_AHEAD = 180;
 const CHUNK_DAYS = 40;
 const PAUSE_MS = 900;
 const RETRY_PASS_PAUSE_MS = 30_000;

@@ -302,7 +302,6 @@ export function FareBoard({ initialDestinationIata }: { initialDestinationIata?:
     const queue = routeIds.filter((id) => !inFlight.current.has(id));
     if (queue.length === 0) return;
     for (const id of queue) inFlight.current.add(id);
-    recordChecks(queue);
     setRefreshing((current) => new Set([...current, ...queue]));
     setRefreshNotes((current) => {
       const next = { ...current };
@@ -320,13 +319,23 @@ export function FareBoard({ initialDestinationIata }: { initialDestinationIata?:
       for (let id = pending.shift(); id != null; id = pending.shift()) {
         const latest = interpretSnapshot(getSnapshot());
         const route = latest.status === "ready" ? latest.data.routes.find((item) => item.id === id) : undefined;
-        if (!route || latest.status !== "ready") continue;
+        if (!route || latest.status !== "ready") {
+          inFlight.current.delete(id);
+          setRefreshing((current) => {
+            const next = new Set(current);
+            next.delete(id);
+            return next;
+          });
+          continue;
+        }
         const notes: string[] = [];
         const newLogs: PriceLog[] = [];
+        let ryanairFailed = false;
         const servedByRyanair = lookupDestination(route.destinationIata)?.airlines.includes("ryanair") ?? false;
         if (servedByRyanair) {
           try {
             const outcome = await refreshRyanairPrice(route, latest.data.logs, today);
+            ryanairFailed = outcome.status === "failed";
             notes.push(refreshNote(outcome, route.destinationIata));
             if (outcome.status === "no-fare") recordNoFare(route, outcome);
             else if (outcome.status === "saved" || outcome.status === "unchanged") recordNoFare(route, null);
@@ -341,10 +350,12 @@ export function FareBoard({ initialDestinationIata }: { initialDestinationIata?:
             else if (outcome.status === "past") tally.past += 1;
             else if (outcome.status === "failed") tally.failed += 1;
           } catch {
+            ryanairFailed = true;
             notes.push("Nie udało się pobrać ceny z Ryanair.");
             tally.failed += 1;
           }
         }
+        if (!ryanairFailed) recordChecks([id]);
         const wizzOutcome = quoteWizz(route, latest.data.logs, readWizz(), today);
         const wizzText = wizzNote(wizzOutcome, route.destinationIata, servedByRyanair);
         if (wizzText) notes.push(wizzText);

@@ -109,7 +109,7 @@ test("a return trip adds two one-way fares and asks for the return day only", as
 });
 
 test("a single day lists every flight that day and saves the cheapest", async () => {
-  const { fetchImpl, urls } = mockFetch({
+  const prices = mockFetch({
     KRK: {
       fares: [
         fare("2026-11-20", 162.71, "FR2435", "19:30", "20:55"),
@@ -118,6 +118,72 @@ test("a single day lists every flight that day and saves the cheapest", async ()
       ],
     },
   });
+  const timetable = {
+    days: [
+      {
+        day: 20,
+        flights: [
+          { carrierCode: "FR", number: "2498", departureTime: "11:35", arrivalTime: "13:00" },
+          { carrierCode: "FR", number: "2435", departureTime: "19:30", arrivalTime: "20:55" },
+        ],
+      },
+    ],
+  };
+  let timetables = 0;
+  const fetchImpl = async (input: string) => {
+    if (input.includes("/timtbl/")) {
+      timetables += 1;
+      return new Response(JSON.stringify(timetable), { status: 200 });
+    }
+    return prices.fetchImpl(input);
+  };
+  const day = route({ destinationIata: "STN", outboundFrom: "2026-11-20", outboundTo: null });
+  const outcome = await refreshRyanairPrice(day, [], TODAY, fetchImpl, undefined, NOW);
+  assert.equal(outcome.status, "saved");
+  if (outcome.status !== "saved") return;
+  assert.equal(outcome.log.amount, 113.72);
+  assert.equal(outcome.log.autoFlights, "FR2498 2026-11-20");
+  assert.deepEqual(
+    outcome.dayFlights.map((leg) => [leg.leg, leg.date, leg.flights.map((flight) => `${flight.number} ${flight.departs} ${flight.amount}`)]),
+    [["outbound", "2026-11-20", ["FR2498 11:35 113.72", "FR2435 19:30 162.71"]]],
+  );
+  assert.equal(timetables, 1);
+  assert.equal(prices.urls.length, 2);
+  assert.ok(prices.urls.every((url) => url.includes("outboundDepartureTimeFrom=")));
+
+  await refreshRyanairPrice({ ...day, id: "r2" }, [], TODAY, fetchImpl, undefined, NOW);
+  assert.equal(timetables, 1);
+});
+
+test("a day with no scheduled flight asks Ryanair for no fare", async () => {
+  const prices = mockFetch({ KRK: { fares: [fare("2026-11-20", 113.72, "FR2498", "11:35", "13:00")] } });
+  const fetchImpl = async (input: string) => {
+    if (input.includes("/timtbl/")) return new Response(JSON.stringify({ days: [{ day: 21, flights: [] }] }), { status: 200 });
+    return prices.fetchImpl(input);
+  };
+  const outcome = await refreshRyanairPrice(
+    route({ destinationIata: "STN", outboundFrom: "2026-11-20", outboundTo: null }),
+    [],
+    TODAY,
+    fetchImpl,
+  );
+  assert.equal(outcome.status, "no-fare");
+  assert.equal(prices.urls.length, 0);
+});
+
+test("a missing timetable falls back to splitting the day", async () => {
+  const prices = mockFetch({
+    KRK: {
+      fares: [
+        fare("2026-11-20", 162.71, "FR2435", "19:30", "20:55"),
+        fare("2026-11-20", 113.72, "FR2498", "11:35", "13:00"),
+      ],
+    },
+  });
+  const fetchImpl = async (input: string) => {
+    if (input.includes("/timtbl/")) return new Response("", { status: 404 });
+    return prices.fetchImpl(input);
+  };
   const outcome = await refreshRyanairPrice(
     route({ destinationIata: "STN", outboundFrom: "2026-11-20", outboundTo: null }),
     [],
@@ -127,15 +193,8 @@ test("a single day lists every flight that day and saves the cheapest", async ()
     NOW,
   );
   assert.equal(outcome.status, "saved");
-  if (outcome.status !== "saved") return;
-  assert.equal(outcome.log.amount, 113.72);
-  assert.equal(outcome.log.autoFlights, "FR2498 2026-11-20");
-  assert.deepEqual(
-    outcome.dayFlights.map((leg) => [leg.leg, leg.date, leg.flights.map((flight) => `${flight.number} ${flight.departs} ${flight.amount}`)]),
-    [["outbound", "2026-11-20", ["FR2498 11:35 113.72", "FR2435 19:30 162.71"]]],
-  );
-  assert.equal(urls.length, 5);
-  assert.match(urls[0], /outboundDepartureTimeFrom=00%3A00&outboundDepartureTimeTo=23%3A59/);
+  if (outcome.status === "saved") assert.equal(outcome.log.amount, 113.72);
+  assert.equal(prices.urls.length, 5);
 });
 
 test("a date range checks only its cheapest fare", async () => {
