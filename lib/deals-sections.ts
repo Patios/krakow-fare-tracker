@@ -52,7 +52,7 @@ export function getDealSectionsServerSnapshot(): string {
 }
 
 export function writeDealSection(id: DealSection, expanded: boolean) {
-  if (typeof localStorage === "undefined") return;
+  if (typeof window === "undefined") return;
   const next = { ...parseDealSections(getDealSectionsSnapshot()), [id]: expanded };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));

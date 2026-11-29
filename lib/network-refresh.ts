@@ -137,7 +137,7 @@ export function parseNetworkSnapshot(raw: string): NetworkSnapshot | null {
 }
 
 export function readNetwork(): NetworkSnapshot | null {
-  if (typeof localStorage === "undefined") return null;
+  if (typeof window === "undefined") return null;
   return parseNetworkSnapshot(getNetworkSnapshot());
 }
 

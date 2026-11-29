@@ -50,7 +50,7 @@ function getServerSnapshot(): string {
 }
 
 export function setRoutesCollapsed(ids: string[], collapsed: boolean) {
-  if (typeof localStorage === "undefined") return;
+  if (typeof window === "undefined") return;
   const next = withCollapsedRoutes(parseCollapsedRoutes(getSnapshot()), ids, collapsed);
   try {
     if (next.size === 0) localStorage.removeItem(STORAGE_KEY);
